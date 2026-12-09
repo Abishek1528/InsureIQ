@@ -213,30 +213,3 @@ Your response must be a single string containing your answer.
                 "answer": f"An error occurred during chat: {str(e)}",
                 "sources": []
             }
-
-if __name__ == "__main__":
-    # Set encoding for Windows console
-    import sys
-    if sys.platform == "win32":
-        import io
-        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
-
-    # Example Usage
-    agent = AarogyaAgent()
-    
-    # 1. Sample User Profile (Aligned with 6 required fields)
-    sample_profile = {
-        "full_name": "John Doe",
-        "age": 35,
-        "lifestyle": "Moderate",
-        "income": "75,000 USD/year",
-        "medical_history": "No major illnesses, occasional back pain",
-        "location": "New York, USA"
-    }
-    
-    # 2. Sample Query
-    sample_query = "I need a policy that covers my family and provides good maternity benefits if we decide to have another child."
-    
-    print("\n--- Insurance Agent Analysis ---\n")
-    result = agent.run(sample_query, sample_profile)
-    print(result)

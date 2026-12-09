@@ -82,6 +82,7 @@ class CoverageDetailItem(BaseModel):
     details: str
 
 class RecommendationResponse(BaseModel):
+    session_id: str
     best_fit_policy: str
     comparison_table: List[ComparisonItem]
     coverage_detail_table: List[CoverageDetailItem]
@@ -198,6 +199,7 @@ async def recommend_policy(profile: UserProfile):
         }
         
         return RecommendationResponse(
+            session_id=profile.session_id,
             best_fit_policy=best_fit_policy,
             comparison_table=comparison_items,
             coverage_detail_table=coverage_detail_items,

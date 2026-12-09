@@ -90,7 +90,3 @@ def ingest_policy(file_path: str, metadata: Optional[Dict[str, Any]] = None) -> 
         
     except Exception as e:
         logger.error(f"An error occurred during ingestion: {str(e)}", exc_info=True)
-
-if __name__ == "__main__":
-    # This will now run when you type 'python main.py'
-    ingest_policy("policy.pdf") 
