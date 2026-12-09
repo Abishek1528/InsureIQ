@@ -208,21 +208,3 @@ def update_policy_metadata(source: str, new_metadata: Dict[str, Any]) -> bool:
     except Exception as e:
         logger.error(f"Error updating metadata: {str(e)}")
         return False
-
-if __name__ == "__main__":
-    # Set encoding for Windows console
-    import sys
-    if sys.platform == "win32":
-        import io
-        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
-
-    # Example usage:
-    test_query = "What is the coverage limit for medical expenses?"
-    retrieved_data = retrieve_policy_chunks(test_query)
-    
-    if retrieved_data:
-        context_for_llm = build_context(retrieved_data)
-        print("\n=== RETRIEVED CONTEXT ===\n")
-        print(context_for_llm)
-    else:
-        print("No relevant results found.")

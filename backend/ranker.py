@@ -135,30 +135,3 @@ OUTPUT FORMAT (STRICT):
         except Exception as e:
             logger.error(f"Ranking execution failed: {str(e)}")
             return f"An error occurred during ranking: {str(e)}"
-
-if __name__ == "__main__":
-    # Set encoding for Windows console
-    import sys
-    if sys.platform == "win32":
-        import io
-        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
-
-    # Example Usage
-    ranker = PolicyRanker()
-    
-    # 1. Sample User Profile
-    sample_profile = {
-        "age": 45,
-        "gender": "Female",
-        "income": "120,000 USD/year",
-        "dependents": "Elderly parents",
-        "medical_history": "Type 2 Diabetes, Hypertension",
-        "location": "Mumbai, India"
-    }
-    
-    # 2. Ranking Query
-    sample_query = "Rank the best policies for a family with elderly parents and pre-existing conditions like diabetes."
-    
-    print("\n--- Policy Ranking & Recommendation System ---\n")
-    result = ranker.rank_policies(sample_query, sample_profile)
-    print(result)
