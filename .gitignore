@@ -9,6 +9,8 @@ env/
 
 # Vector DB
 backend/chroma_db/
+backend/persistent/
+backend/ingestion_jobs.sqlite3*
 
 # PDFs
 backend/policy.pdf

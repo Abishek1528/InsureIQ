@@ -10,6 +10,7 @@ const AdminPanel = () => {
   const [token, setToken] = useState('');
   const [uploadMetadata, setUploadMetadata] = useState({ policy_name: '', insurer: '' });
   const [editingPolicy, setEditingPolicy] = useState(null);
+  const [activeJob, setActiveJob] = useState(null);
 
   const fetchPolicies = useCallback(async () => {
     if (!token) return;
@@ -34,6 +35,37 @@ const AdminPanel = () => {
       fetchPolicies();
     }
   }, [isLoggedIn, fetchPolicies]);
+
+  useEffect(() => {
+    if (!isLoggedIn || !activeJob?.id || !token) return undefined;
+
+    const pollJob = async () => {
+      try {
+        const response = await fetch(`http://localhost:8000/admin/ingestion-jobs/${activeJob.id}`, {
+          headers: { 'Authorization': `Bearer ${token}` }
+        });
+        if (!response.ok) throw new Error('Unable to retrieve ingestion progress');
+
+        const data = await response.json();
+        const job = data.job;
+        setActiveJob(job);
+        if (job.status === 'completed') {
+          setMessage({ type: 'success', text: 'Policy ingestion completed successfully!' });
+          fetchPolicies();
+          setActiveJob(null);
+        } else if (job.status === 'failed') {
+          setMessage({ type: 'error', text: `Policy ingestion failed: ${job.error}` });
+          setActiveJob(null);
+        }
+      } catch (error) {
+        console.error('Failed to retrieve ingestion progress:', error);
+      }
+    };
+
+    pollJob();
+    const intervalId = window.setInterval(pollJob, 2000);
+    return () => window.clearInterval(intervalId);
+  }, [activeJob?.id, isLoggedIn, token, fetchPolicies]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -81,11 +113,12 @@ const AdminPanel = () => {
       });
 
       if (response.ok) {
-        setMessage({ type: 'success', text: 'Policy uploaded and indexed successfully!' });
+        const data = await response.json();
+        setActiveJob(data.job);
+        setMessage({ type: 'success', text: 'Policy uploaded; ingestion queued.' });
         setFile(null);
         setUploadMetadata({ policy_name: '', insurer: '' });
         e.target.reset();
-        fetchPolicies();
       } else {
         const err = await response.json();
         setMessage({ type: 'error', text: err.detail || 'Upload failed' });
@@ -203,6 +236,18 @@ const AdminPanel = () => {
         {/* Upload Section */}
         <div className="admin-section">
           <h3>Upload New Policy (PDF, JSON, TXT)</h3>
+          {activeJob && (
+            <div className="message-banner">
+              <strong>Ingestion {activeJob.status}</strong>
+              {activeJob.total_pages > 0 && (
+                <span>
+                  {' '}— {activeJob.pages_processed}/{activeJob.total_pages} pages,
+                  {' '}{activeJob.chunks_embedded} chunks embedded
+                  {' '}({Math.round((activeJob.pages_processed / activeJob.total_pages) * 100)}%)
+                </span>
+              )}
+            </div>
+          )}
           <form onSubmit={handleFileUpload} className="upload-form">
             <div className="field-group">
               <label>Policy File</label>
@@ -231,8 +276,8 @@ const AdminPanel = () => {
                 placeholder="e.g. Star Health Insurance"
               />
             </div>
-            <button type="submit" disabled={loading || !file} className="admin-toggle-btn">
-              {loading ? 'Uploading & Indexing...' : 'Upload & Process'}
+            <button type="submit" disabled={loading || !file || Boolean(activeJob)} className="admin-toggle-btn">
+              {loading ? 'Uploading...' : activeJob ? 'Ingestion in progress...' : 'Upload & Process'}
             </button>
           </form>
         </div>

@@ -243,7 +243,11 @@ async def chat_with_policy(query_data: ChatQuery):
 
 @app.get("/health", tags=["System"])
 async def health_check():
-    return {"status": "healthy", "vector_db": os.path.exists("./chroma_db")}
+    vector_db_path = os.getenv(
+        "CHROMA_PERSIST_DIRECTORY",
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "chroma_db"),
+    )
+    return {"status": "healthy", "vector_db": os.path.exists(vector_db_path)}
 
 if __name__ == "__main__":
     import uvicorn

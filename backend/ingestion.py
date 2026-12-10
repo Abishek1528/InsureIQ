@@ -1,92 +1,135 @@
-# Dependencies to install:
-# pip install langchain langchain-openai langchain-community pypdf chromadb python-dotenv tiktoken langchain-huggingface sentence-transformers langchain-groq
-
-import os
-import shutil
 import logging
-from typing import List, Optional, Dict, Any
+import os
+import time
 from pathlib import Path
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from dotenv import load_dotenv
-from langchain_community.document_loaders import PyPDFLoader, TextLoader, JSONLoader
-from langchain_text_splitters import RecursiveCharacterTextSplitter
-from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_chroma import Chroma
+from langchain_community.document_loaders import PyPDFLoader, TextLoader
 from langchain_core.documents import Document
-import json
+from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from pypdf import PdfReader
 
-# Configure logging
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    handlers=[logging.StreamHandler()]
+    handlers=[logging.StreamHandler()],
 )
 logger = logging.getLogger("RAG-Ingestion")
 
-# Load environment variables
 load_dotenv()
 
-# Configuration
-PERSIST_DIRECTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chroma_db")
-# Using a free local embedding model instead of OpenAI to avoid quota issues
+PERSIST_DIRECTORY = os.getenv(
+    "CHROMA_PERSIST_DIRECTORY",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "chroma_db"),
+)
 EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+EMBEDDING_BATCH_SIZE = 64
+MAX_BATCH_ATTEMPTS = 3
 
-def ingest_policy(file_path: str, metadata: Optional[Dict[str, Any]] = None) -> None:
-    """
-    Processes an insurance policy (PDF, JSON, TXT) and stores it in a vector database.
-    """
-    try:
-        # 1. Validation
-        if not os.path.exists(file_path):
-            logger.error(f"File not found: {file_path}")
+
+def _iter_documents(file_path: str, file_ext: str) -> Iterable[Document]:
+    if file_ext == "pdf":
+        yield from PyPDFLoader(file_path).lazy_load()
+    elif file_ext == "json":
+        import json
+
+        with open(file_path, "r", encoding="utf-8") as file:
+            content = json.load(file)
+        yield Document(page_content=json.dumps(content), metadata={"page": 0})
+    else:
+        yield from TextLoader(file_path, encoding="utf-8").lazy_load()
+
+
+def ingest_policy(
+    file_path: str,
+    metadata: Optional[Dict[str, Any]] = None,
+    progress_callback: Optional[Callable[[Dict[str, int]], None]] = None,
+) -> None:
+    """Parse, chunk, and persist a policy without retaining the whole PDF in memory."""
+    path = Path(file_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"File not found: {file_path}")
+
+    file_name = path.name
+    file_ext = path.suffix.lower().lstrip(".")
+    if file_ext not in {"pdf", "json", "txt"}:
+        raise ValueError(f"Unsupported file type: .{file_ext}")
+
+    total_pages = len(PdfReader(file_path).pages) if file_ext == "pdf" else 1
+    progress = {"pages_processed": 0, "total_pages": total_pages, "chunks_embedded": 0}
+    embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL)
+    vector_store = Chroma(
+        persist_directory=PERSIST_DIRECTORY,
+        embedding_function=embeddings,
+    )
+    text_splitter = RecursiveCharacterTextSplitter.from_tiktoken_encoder(
+        model_name="gpt-4",
+        chunk_size=700,
+        chunk_overlap=100,
+        add_start_index=True,
+    )
+
+    batch: List[Document] = []
+    batch_ids: List[str] = []
+
+    def save_batch() -> None:
+        if not batch:
             return
+        for attempt in range(MAX_BATCH_ATTEMPTS):
+            try:
+                vector_store.add_documents(batch, ids=batch_ids)
+                progress["chunks_embedded"] += len(batch)
+                batch.clear()
+                batch_ids.clear()
+                return
+            except Exception:
+                if attempt + 1 == MAX_BATCH_ATTEMPTS:
+                    logger.exception(
+                        "Embedding batch failed after %s attempts for %s",
+                        MAX_BATCH_ATTEMPTS,
+                        file_name,
+                    )
+                    raise
+                delay = 2 ** attempt
+                logger.warning(
+                    "Embedding batch attempt %s failed for %s; retrying in %s seconds",
+                    attempt + 1,
+                    file_name,
+                    delay,
+                    exc_info=True,
+                )
+                time.sleep(delay)
 
-        file_name = os.path.basename(file_path)
-        file_ext = file_name.split('.')[-1].lower()
-        
-        # 2. Embedding Initialization
-        embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL)
-
-        # 3. Vector Store
-        vector_store = Chroma(
-            persist_directory=PERSIST_DIRECTORY,
-            embedding_function=embeddings
-        )
-
-        # 4. Loading
-        logger.info(f"Loading {file_ext} file: {file_path}")
-        if file_ext == 'pdf':
-            loader = PyPDFLoader(file_path)
-            pages = loader.load()
-        elif file_ext == 'json':
-            # Simple JSON loader - loads entire content as one doc
-            with open(file_path, 'r', encoding='utf-8') as f:
-                content = json.load(f)
-            pages = [Document(page_content=json.dumps(content), metadata={"source": file_name})]
-        else: # txt
-            loader = TextLoader(file_path, encoding='utf-8')
-            pages = loader.load()
-        
-        # 5. Text Chunking
-        text_splitter = RecursiveCharacterTextSplitter.from_tiktoken_encoder(
-            model_name="gpt-4",
-            chunk_size=700,
-            chunk_overlap=100,
-            add_start_index=True,
-        )
-        
-        chunks = text_splitter.split_documents(pages)
-        
-        # 6. Metadata Enrichment
-        for i, chunk in enumerate(chunks):
+    for page_index, page in enumerate(_iter_documents(file_path, file_ext)):
+        page_number = int(page.metadata.get("page", page_index))
+        page_chunks = text_splitter.split_documents([page])
+        for chunk_index, chunk in enumerate(page_chunks):
+            chunk.metadata.update(metadata or {})
             chunk.metadata["source"] = file_name
-            chunk.metadata["chunk_id"] = f"{file_name}_{i}"
-            if metadata:
-                chunk.metadata.update(metadata)
+            chunk.metadata["chunk_id"] = (
+                f"{file_name}:{page_number}:{chunk.metadata.get('start_index', chunk_index)}"
+            )
+            batch.append(chunk)
+            batch_ids.append(chunk.metadata["chunk_id"])
+            if len(batch) >= EMBEDDING_BATCH_SIZE:
+                save_batch()
 
-        # 7. Store in Chroma
-        vector_store.add_documents(chunks)
-        logger.info(f"Successfully ingested '{file_name}' into ChromaDB.")
-        
-    except Exception as e:
-        logger.error(f"An error occurred during ingestion: {str(e)}", exc_info=True)
+        progress["pages_processed"] = page_index + 1
+        if progress_callback:
+            progress_callback(dict(progress))
+
+    save_batch()
+    if progress_callback:
+        progress_callback(dict(progress))
+    if progress["chunks_embedded"] == 0:
+        raise ValueError(f"No extractable text found in {file_name}")
+
+    logger.info(
+        "Successfully ingested %s pages and %s chunks from %s",
+        progress["pages_processed"],
+        progress["chunks_embedded"],
+        file_name,
+    )
