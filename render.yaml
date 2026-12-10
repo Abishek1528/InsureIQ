@@ -9,6 +9,12 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.12
+      - key: CHROMA_PERSIST_DIRECTORY
+        value: /opt/render/project/src/backend/persistent/chroma_db
+      - key: INGESTION_JOBS_DB
+        value: /opt/render/project/src/backend/persistent/ingestion_jobs.sqlite3
+      - key: UPLOAD_DIR
+        value: /opt/render/project/src/backend/persistent/uploads
       - key: GROQ_API_KEY
         sync: false
       - key: ADMIN_USERNAME
@@ -17,3 +23,7 @@ services:
         sync: false
       - key: SECRET_KEY
         sync: false
+    disk:
+      name: insureiq-persistent-data
+      mountPath: /opt/render/project/src/backend/persistent
+      sizeGB: 10

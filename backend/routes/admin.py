@@ -17,7 +17,7 @@ from utils.security import (
 )
 # Assuming these exist in their respective modules based on api.py imports
 from datetime import datetime
-from ingestion import ingest_policy
+from ingestion_jobs import create_ingestion_job, get_ingestion_job
 from retrieval import list_indexed_policies, delete_policy_from_db, update_policy_metadata
 
 class MetadataUpdate(BaseModel):
@@ -37,8 +37,8 @@ ADMIN_PASSWORD_HASH = get_password_hash(ADMIN_PASSWORD) if ADMIN_PASSWORD else N
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="admin/login")
 
-DATA_DIR = Path("data")
-DATA_DIR.mkdir(exist_ok=True)
+DATA_DIR = Path(os.getenv("UPLOAD_DIR", "data"))
+DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 # --- Dependency ---
 
@@ -86,7 +86,7 @@ async def login(form_data: OAuth2PasswordRequestForm = Depends()):
     access_token = create_access_token(data={"sub": form_data.username})
     return {"access_token": access_token, "token_type": "bearer"}
 
-@router.post("/upload-policy")
+@router.post("/upload-policy", status_code=status.HTTP_202_ACCEPTED)
 async def upload_policy(
     file: UploadFile = File(...),
     policy_name: str = "Unknown",
@@ -102,14 +102,15 @@ async def upload_policy(
         raise HTTPException(status_code=400, detail=f"Unsupported file type: {file_ext}")
     
     file_id = str(uuid.uuid4())[:8]
-    safe_filename = f"{file_id}_{file.filename}"
+    original_filename = Path(file.filename or "policy").name
+    safe_filename = f"{file_id}_{original_filename}"
     file_path = DATA_DIR / safe_filename
     
     try:
         with file_path.open("wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
         
-        logger.info(f"File saved to {file_path}. Starting ingestion...")
+        logger.info(f"File saved to {file_path}. Queuing ingestion...")
         
         metadata = {
             "policy_name": policy_name,
@@ -118,18 +119,30 @@ async def upload_policy(
             "file_type": file_ext.upper()[1:]
         }
         
-        ingest_policy(str(file_path), metadata=metadata)
+        job = create_ingestion_job(str(file_path), metadata)
         
         return {
-            "message": "Policy uploaded and indexed successfully",
+            "message": "Policy uploaded; ingestion queued",
             "file_name": safe_filename,
-            "metadata": metadata
+            "metadata": metadata,
+            "job": job,
         }
     except Exception as e:
         logger.error(f"Upload/Ingestion failed: {str(e)}")
         if file_path.exists():
             file_path.unlink()
         raise HTTPException(status_code=500, detail=f"Failed to process policy: {str(e)}")
+
+@router.get("/ingestion-jobs/{job_id}")
+async def ingestion_job_status(
+    job_id: str,
+    current_admin: str = Depends(get_current_admin)
+):
+    """Return persisted progress for an asynchronous policy ingestion job."""
+    job = get_ingestion_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Ingestion job not found")
+    return {"job": job}
 
 @router.put("/update-policy/{source}")
 async def update_policy(

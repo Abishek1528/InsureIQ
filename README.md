@@ -77,6 +77,25 @@ The ingestion system handles documents with high precision:
 - **Recursive Chunking**: Documents are split into **700 token chunks** with a **100 token overlap**. This ensures that important clauses (like exclusions) are not cut in half, maintaining semantic continuity.
 - **Metadata Injection**: Every chunk is tagged with `source`, `page`, `policy_name`, and `insurer`. This allows the LLM to provide precise citations and ensures updated metadata from the Admin Panel is reflected in the AI's response.
 
+## Large-Document Ingestion
+
+Scale-test measurements and limits are documented in [SCALE_TEST_REPORT.md](./SCALE_TEST_REPORT.md).
+
+- `POST /admin/upload-policy` saves the upload and returns HTTP `202` with an ingestion job ID; it does not wait for parsing or embedding.
+- Poll `GET /admin/ingestion-jobs/{job_id}` for queued/running/completed/failed status, page progress, and embedded chunk counts. The admin page polls and displays this progress.
+- PDFs are parsed one page at a time. Chunks are sent to Chroma in batches of 64, with up to three attempts per batch. Stable chunk IDs make a retried batch safe to upsert.
+- Job state is stored in SQLite and pending/interrupted jobs are resumed when the backend starts. This queue is single-process and single-worker; use a shared queue such as Redis with a dedicated worker before horizontally scaling the API.
+- Chroma persists to `CHROMA_PERSIST_DIRECTORY`. On Render, the configuration mounts a 10 GB persistent disk for Chroma, uploaded originals, and the SQLite job database. Review disk pricing/capacity before deployment; 10 GB is an initial allocation, not a guarantee for every 100,000-page source.
+- Retrieval asks Chroma for at most 16 candidates and passes at most 8 chunks to the language model (up to approximately 5,600 chunk tokens before prompt overhead).
+
+Run the repeatable 300-page benchmark from `backend`:
+
+```powershell
+python scale_benchmark.py --source data\29d6f8c1_m4-5f.pdf --pages 300
+```
+
+The benchmark builds a temporary PDF by repeating pages from the 20-page sample file and ingests it with the configured embedding model and Chroma. It prints the temporary directory used; on Windows, remove that exact directory after the process exits if Chroma's open file handles prevented immediate cleanup.
+
 ## Tech Stack
 
 ### Backend

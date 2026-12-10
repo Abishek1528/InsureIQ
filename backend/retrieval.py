@@ -17,10 +17,13 @@ logging.basicConfig(
 logger = logging.getLogger("RAG-Retrieval")
 
 # Configuration
-PERSIST_DIRECTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chroma_db")
+PERSIST_DIRECTORY = os.getenv(
+    "CHROMA_PERSIST_DIRECTORY",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "chroma_db"),
+)
 EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 SIMILARITY_THRESHOLD = -1.0  # Temporarily disabled threshold to allow all top-K matches
-TOP_K = 15
+TOP_K = 8
 
 # Global variable to cache the vector store
 _vector_store = None
@@ -61,7 +64,7 @@ def retrieve_policy_chunks(query: str) -> List[Dict[str, Any]]:
         return []
 
     try:
-        # Increase k to get a pool of candidates for diversity
+        # Bound candidate retrieval and the context passed to the language model.
         results = vector_store.similarity_search_with_relevance_scores(query, k=TOP_K * 2)
         
         formatted_results = []
