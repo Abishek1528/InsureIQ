@@ -138,16 +138,12 @@ npm start
 
 ## Deploy Frontend and Backend to Vercel
 
-The repository is configured for one Vercel project containing both the React frontend and FastAPI backend.
+The repository uses Vercel services mode. `frontend` is public at `/`, while `insureiq-backend` is public at `/api/*`.
 
 1. Push the latest code to GitHub.
 2. In Vercel, select **Add New > Project** and import `Abishek1528/InsureIQ`.
-3. Keep the project root as the repository root.
-4. Use these settings:
-   - Framework preset: **Other**
-   - Build command: `DISABLE_ESLINT_PLUGIN=true npm run build --prefix frontend`
-   - Output directory: `frontend/build`
-   - Install command: `npm install --prefix frontend`
+3. Select **InsureIQ (root)** as the Root Directory.
+4. Vercel detects [vercel.json](/F:/InsureIQ/vercel.json) and builds both services.
 5. Add these Vercel Environment Variables:
    - `GROQ_API_KEY`
    - `ADMIN_USERNAME`
