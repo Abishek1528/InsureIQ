@@ -33,7 +33,11 @@ app = FastAPI(
 # Add CORS Middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"], # In production, restrict to frontend URL
+    allow_origins=[
+        origin.strip()
+        for origin in os.getenv("CORS_ORIGINS", "*").split(",")
+        if origin.strip()
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -59,6 +63,7 @@ class UserProfile(BaseModel):
 class ChatQuery(BaseModel):
     session_id: str = Field(..., min_length=1)
     query: str = Field(..., min_length=1)
+    user_profile: Optional[Dict[str, Any]] = None
 
 class SourceInfo(BaseModel):
     source: str
@@ -219,7 +224,7 @@ async def chat_with_policy(query_data: ChatQuery):
     """
     try:
         session = session_store.get(query_data.session_id)
-        user_profile = session.get("user_profile") if session else None
+        user_profile = session.get("user_profile") if session else query_data.user_profile
         if not user_profile or not isinstance(user_profile, dict):
             logger.error(f"Invalid user profile in session: {user_profile}")
             raise HTTPException(status_code=400, detail="User profile not found. Please submit the form first.")

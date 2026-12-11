@@ -11,6 +11,7 @@ function App() {
   const [results, setResults] = useState(null);
   const [error, setError] = useState(null);
   const [sessionId, setSessionId] = useState(null);
+  const [userProfile, setUserProfile] = useState(null);
   const [showAdmin, setShowAdmin] = useState(false);
 
   const handleFormSubmit = async (formData) => {
@@ -22,6 +23,14 @@ function App() {
     try {
       const data = await getRecommendation(formData);
       setResults(data);
+      setUserProfile({
+        full_name: formData.name,
+        age: parseInt(formData.age, 10),
+        lifestyle: formData.lifestyle,
+        medical_history: formData.pre_existing_conditions || "None",
+        income: formData.income_band,
+        location: formData.city_tier
+      });
       // The updated API returns both the data and the session_id
       setSessionId(data.session_id);
     } catch (err) {
@@ -65,7 +74,7 @@ function App() {
       </main>
 
       {/* Floating Chat Assistant */}
-      {sessionId && <ChatInterface sessionId={sessionId} />}
+      {sessionId && <ChatInterface sessionId={sessionId} userProfile={userProfile} />}
     </div>
   );
 }

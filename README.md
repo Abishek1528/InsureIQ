@@ -135,3 +135,31 @@ npm start
 - **JWT Authentication**: Secure session-based admin access.
 - **Bcrypt Hashing**: One-way encryption for admin passwords.
 - **CORS Middleware**: Restricted origin access (configurable in `main.py`).
+
+## Deploy Frontend and Backend to Vercel
+
+The repository is configured for one Vercel project containing both the React frontend and FastAPI backend.
+
+1. Push the latest code to GitHub.
+2. In Vercel, select **Add New > Project** and import `Abishek1528/InsureIQ`.
+3. Keep the project root as the repository root.
+4. Use these settings:
+   - Framework preset: **Other**
+   - Build command: `DISABLE_ESLINT_PLUGIN=true npm run build --prefix frontend`
+   - Output directory: `frontend/build`
+   - Install command: `npm install --prefix frontend`
+5. Add these Vercel Environment Variables:
+   - `GROQ_API_KEY`
+   - `ADMIN_USERNAME`
+   - `ADMIN_PASSWORD`
+   - `SECRET_KEY`
+   - `CORS_ORIGINS=https://<your-project>.vercel.app`
+   - `ACCESS_TOKEN_EXPIRE_MINUTES=60`
+6. Deploy the project. The frontend calls the backend through `/api`, so no `REACT_APP_API_URL` is required for same-project deployment.
+7. After the first deploy, open `/api/health` to verify that the backend responds.
+
+The existing `render.yaml` is for Render and is **not used** by Vercel. It can remain as deployment documentation for a separate Render deployment.
+
+### Important Vercel limitations
+
+Vercel serverless functions have ephemeral storage and multiple requests may run in separate instances. ChromaDB, uploaded PDFs, ingestion job SQLite state, and in-memory chat sessions cannot be permanently persisted in `/tmp`. For production, use external persistent storage (for example Turso/Postgres and object storage) and a persistent vector database. Until then, admin uploads and chat memory can work only for short-lived testing and may be reset between deployments or cold starts.

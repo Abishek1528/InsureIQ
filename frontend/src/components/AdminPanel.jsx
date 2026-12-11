@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { API_BASE_URL } from '../services/api';
 
 const AdminPanel = () => {
   const [policies, setPolicies] = useState([]);
@@ -15,7 +16,7 @@ const AdminPanel = () => {
   const fetchPolicies = useCallback(async () => {
     if (!token) return;
     try {
-      const response = await fetch('http://localhost:8000/admin/policies', {
+      const response = await fetch(`${API_BASE_URL}/admin/policies`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (response.ok) {
@@ -41,7 +42,7 @@ const AdminPanel = () => {
 
     const pollJob = async () => {
       try {
-        const response = await fetch(`http://localhost:8000/admin/ingestion-jobs/${activeJob.id}`, {
+        const response = await fetch(`${API_BASE_URL}/admin/ingestion-jobs/${activeJob.id}`, {
           headers: { 'Authorization': `Bearer ${token}` }
         });
         if (!response.ok) throw new Error('Unable to retrieve ingestion progress');
@@ -75,7 +76,7 @@ const AdminPanel = () => {
       formData.append('username', credentials.username);
       formData.append('password', credentials.password);
 
-      const response = await fetch('http://localhost:8000/admin/login', {
+      const response = await fetch(`${API_BASE_URL}/admin/login`, {
         method: 'POST',
         body: formData,
       });
@@ -106,7 +107,7 @@ const AdminPanel = () => {
     formData.append('insurer', uploadMetadata.insurer || 'Unknown');
 
     try {
-      const response = await fetch('http://localhost:8000/admin/upload-policy', {
+      const response = await fetch(`${API_BASE_URL}/admin/upload-policy`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${token}` },
         body: formData
@@ -134,7 +135,7 @@ const AdminPanel = () => {
     if (!token || !editingPolicy) return;
 
     try {
-      const response = await fetch(`http://localhost:8000/admin/update-policy/${source}`, {
+      const response = await fetch(`${API_BASE_URL}/admin/update-policy/${source}`, {
         method: 'PUT',
         headers: { 
           'Authorization': `Bearer ${token}`,
@@ -164,7 +165,7 @@ const AdminPanel = () => {
     if (!window.confirm(`Are you sure you want to delete ${fileName}? This will remove all embeddings from the vector DB immediately.`)) return;
 
     try {
-      const response = await fetch(`http://localhost:8000/admin/delete-policy/${fileName}`, {
+      const response = await fetch(`${API_BASE_URL}/admin/delete-policy/${fileName}`, {
         method: 'DELETE',
         headers: { 'Authorization': `Bearer ${token}` }
       });

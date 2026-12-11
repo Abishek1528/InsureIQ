@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { sendChatMessage } from '../services/api';
 
-const ChatInterface = ({ sessionId }) => {
+const ChatInterface = ({ sessionId, userProfile }) => {
     const [isOpen, setIsOpen] = useState(false);
     const [messages, setMessages] = useState([
         { text: "Hi! I'm your InsureIQ assistant. Ask me anything about your policy recommendations!", isBot: true }
@@ -28,7 +28,7 @@ const ChatInterface = ({ sessionId }) => {
         setLoading(true);
 
         try {
-            const response = await sendChatMessage(sessionId, userMessage);
+            const response = await sendChatMessage(sessionId, userMessage, userProfile);
             setMessages(prev => [...prev, { 
                 text: response.answer, 
                 isBot: true,
