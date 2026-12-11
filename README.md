@@ -159,3 +159,6 @@ The existing `render.yaml` is for Render and is **not used** by Vercel. It can r
 ### Important Vercel limitations
 
 Vercel serverless functions have ephemeral storage and multiple requests may run in separate instances. ChromaDB, uploaded PDFs, ingestion job SQLite state, and in-memory chat sessions cannot be permanently persisted in `/tmp`. For production, use external persistent storage (for example Turso/Postgres and object storage) and a persistent vector database. Until then, admin uploads and chat memory can work only for short-lived testing and may be reset between deployments or cold starts.
+
+
+**Deployed Link :** https://insureiq-gamma.vercel.app/
