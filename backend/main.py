@@ -45,6 +45,7 @@ app.add_middleware(
 
 # Include Admin Routes
 app.include_router(admin_router)
+app.include_router(admin_router, prefix="/api")
 
 # In-memory session store
 session_store: Dict[str, Dict[str, Any]] = {}
@@ -96,6 +97,7 @@ class RecommendationResponse(BaseModel):
 # --- API Endpoints ---
 
 @app.post("/recommend", response_model=RecommendationResponse, tags=["AI Services"])
+@app.post("/api/recommend", response_model=RecommendationResponse, tags=["AI Services"], include_in_schema=False)
 async def recommend_policy(profile: UserProfile):
     """
     Generate personalized policy rankings and recommendations.
@@ -218,6 +220,7 @@ async def recommend_policy(profile: UserProfile):
         raise HTTPException(status_code=500, detail=f"AI Agent error: {str(e)}")
 
 @app.post("/chat", response_model=ChatResponse, tags=["AI Services"])
+@app.post("/api/chat", response_model=ChatResponse, tags=["AI Services"], include_in_schema=False)
 async def chat_with_policy(query_data: ChatQuery):
     """
     Answer user queries about policies using conversational RAG.
@@ -247,6 +250,7 @@ async def chat_with_policy(query_data: ChatQuery):
         raise HTTPException(status_code=500, detail=f"AI error: {str(e)}")
 
 @app.get("/health", tags=["System"])
+@app.get("/api/health", tags=["System"], include_in_schema=False)
 async def health_check():
     vector_db_path = os.getenv(
         "CHROMA_PERSIST_DIRECTORY",
