@@ -17,7 +17,8 @@ const transformPayload = (formData) => {
     };
 };
 
-const API_BASE_URL = "http://localhost:8000";
+export const API_BASE_URL =
+    (process.env.REACT_APP_API_URL || "").replace(/\/$/, "") || "/api";
 
 export const getRecommendation = async (formData) => {
     const payload = transformPayload(formData);
@@ -48,7 +49,7 @@ export const getRecommendation = async (formData) => {
     }
 };
 
-export const sendChatMessage = async (sessionId, query) => {
+export const sendChatMessage = async (sessionId, query, userProfile = null) => {
     try {
         const response = await fetch(`${API_BASE_URL}/chat`, {
             method: "POST",
@@ -57,7 +58,8 @@ export const sendChatMessage = async (sessionId, query) => {
             },
             body: JSON.stringify({
                 session_id: sessionId,
-                query: query
+                query: query,
+                user_profile: userProfile
             }),
         });
 
