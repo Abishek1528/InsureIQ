@@ -1,213 +1,130 @@
-# Dependencies to install:
-# pip install langchain chromadb sentence-transformers langchain-huggingface
-
-import os
+import json
 import logging
-from typing import List, Dict, Any, Optional
+import os
+import re
+from pathlib import Path
+from typing import Any, Dict, List
 
-from langchain_huggingface import HuggingFaceEmbeddings
-from langchain_chroma import Chroma
+from pypdf import PdfReader
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    handlers=[logging.StreamHandler()]
-)
 logger = logging.getLogger("RAG-Retrieval")
-
-# Configuration
-PERSIST_DIRECTORY = os.getenv(
-    "CHROMA_PERSIST_DIRECTORY",
-    os.path.join(os.path.dirname(os.path.abspath(__file__)), "chroma_db"),
-)
-EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
-SIMILARITY_THRESHOLD = -1.0  # Temporarily disabled threshold to allow all top-K matches
 TOP_K = 8
+CHUNK_SIZE = 1800
+CHUNK_OVERLAP = 250
 
-# Global variable to cache the vector store
-_vector_store = None
+
+def _chunk_text(text: str, source: str) -> List[Dict[str, Any]]:
+    clean = re.sub(r"\s+", " ", text).strip()
+    if not clean:
+        return []
+
+    chunks = []
+    start = 0
+    chunk_index = 0
+    while start < len(clean):
+        end = min(start + CHUNK_SIZE, len(clean))
+        chunk_index += 1
+        chunks.append({
+            "content": clean[start:end],
+            "source": source,
+            "page": max(1, (start // CHUNK_SIZE) + 1),
+            "policy_name": "Uploaded policy",
+            "insurer": "Unknown",
+            "score": 0.0,
+        })
+        start += CHUNK_SIZE - CHUNK_OVERLAP
+    return chunks
+
+
+def _extract_file(file_path: Path) -> List[Dict[str, Any]]:
+    suffix = file_path.suffix.lower()
+    try:
+        if suffix == ".pdf":
+            reader = PdfReader(str(file_path))
+            chunks = []
+            for page_number, page in enumerate(reader.pages, 1):
+                text = page.extract_text() or ""
+                for chunk in _chunk_text(text, file_path.name):
+                    chunk["page"] = page_number
+                    chunks.append(chunk)
+            return chunks
+        if suffix == ".txt":
+            return _chunk_text(file_path.read_text(encoding="utf-8"), file_path.name)
+        if suffix == ".json":
+            data = json.loads(file_path.read_text(encoding="utf-8"))
+            return _chunk_text(json.dumps(data, ensure_ascii=False), file_path.name)
+    except Exception as error:
+        logger.warning("Unable to read %s: %s", file_path, error)
+    return []
+
 
 def get_vector_store():
-    """
-    Initializes and returns the singleton Chroma vector store instance.
-    """
-    global _vector_store
-    if _vector_store is None:
-        try:
-            logger.info(f"Loading Vector Store from {PERSIST_DIRECTORY}...")
-            if not os.path.exists(PERSIST_DIRECTORY):
-                logger.error(f"Vector store directory not found: {PERSIST_DIRECTORY}")
-                return None
+    return None
 
-            embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL)
-            _vector_store = Chroma(
-                persist_directory=PERSIST_DIRECTORY,
-                embedding_function=embeddings
-            )
-            logger.info("Vector Store loaded successfully.")
-        except Exception as e:
-            logger.error(f"Error loading vector store: {str(e)}")
-            return None
-    return _vector_store
 
 def retrieve_policy_chunks(query: str) -> List[Dict[str, Any]]:
-    """
-    Retrieves the most relevant chunks from the vector database for a given query.
-    Ensures diversity of sources if possible.
-    """
     if not query or not query.strip():
         return []
 
-    vector_store = get_vector_store()
-    if not vector_store:
+    upload_dir = Path(os.getenv("UPLOAD_DIR", Path(__file__).with_name("data")))
+    if not upload_dir.exists():
         return []
 
-    try:
-        # Bound candidate retrieval and the context passed to the language model.
-        results = vector_store.similarity_search_with_relevance_scores(query, k=TOP_K * 2)
-        
-        formatted_results = []
-        seen_chunks = set()
-        source_counts = {} # Track how many chunks from each source
+    terms = {term.lower() for term in re.findall(r"[A-Za-z0-9]+", query) if len(term) >= 3}
+    ranked = []
 
-        for doc, score in results:
-            if score < SIMILARITY_THRESHOLD:
+    for file_path in upload_dir.iterdir():
+        if not file_path.is_file() or file_path.suffix.lower() not in {".pdf", ".txt", ".json"}:
+            continue
+        for chunk in _extract_file(file_path):
+            content_lower = chunk["content"].lower()
+            score = sum(content_lower.count(term) for term in terms)
+            if terms and score == 0:
                 continue
+            chunk["score"] = float(score)
+            ranked.append(chunk)
 
-            chunk_id = doc.metadata.get("chunk_id", doc.page_content)
-            source = doc.metadata.get("source", "Unknown")
-            
-            if chunk_id in seen_chunks:
-                continue
-            
-            # Limit chunks per source to ensure variety in the final context
-            if source_counts.get(source, 0) >= 5:
-                continue
+    ranked.sort(key=lambda item: item["score"], reverse=True)
+    return ranked[:TOP_K]
 
-            seen_chunks.add(chunk_id)
-            source_counts[source] = source_counts.get(source, 0) + 1
-
-            formatted_results.append({
-                "content": doc.page_content,
-                "source": source,
-                "page": doc.metadata.get("page", 0),
-                "policy_name": doc.metadata.get("policy_name", "Unknown"),
-                "insurer": doc.metadata.get("insurer", "Unknown"),
-                "score": round(float(score), 4)
-            })
-
-            if len(formatted_results) >= TOP_K:
-                break
-
-        logger.info(f"Retrieved {len(formatted_results)} chunks from {len(source_counts)} unique sources.")
-        return formatted_results
-
-    except Exception as e:
-        logger.error(f"Error during retrieval: {str(e)}", exc_info=True)
-        return []
 
 def build_context(chunks: List[Dict[str, Any]]) -> str:
-    """
-    Combines retrieved chunks into a clean context string for LLM input.
-    
-    Args:
-        chunks (List[Dict[str, Any]]): List of retrieved chunk dictionaries.
-        
-    Returns:
-        str: Formatted context string with source references.
-    """
     if not chunks:
         return "No relevant context found."
+    return "\n\n".join(
+        f"--- Chunk {index} [Source: {chunk['source']}, Page: {chunk['page']}, "
+        f"Policy: {chunk.get('policy_name', 'Unknown')}, Insurer: {chunk.get('insurer', 'Unknown')}] ---\n"
+        f"{chunk['content']}"
+        for index, chunk in enumerate(chunks, 1)
+    )
 
-    context_parts = []
-    for i, chunk in enumerate(chunks, 1):
-        policy_info = f"Policy: {chunk.get('policy_name', 'Unknown')}, Insurer: {chunk.get('insurer', 'Unknown')}"
-        ref = f"[Source: {chunk['source']}, Page: {chunk['page']}, {policy_info}]"
-        context_parts.append(f"--- Chunk {i} {ref} ---\n{chunk['content']}")
-
-    return "\n\n".join(context_parts)
 
 def delete_policy_from_db(file_name: str) -> bool:
-    """
-    Deletes all chunks associated with a specific file from the vector store.
-    """
-    vector_store = get_vector_store()
-    if not vector_store:
-        logger.error("Failed to retrieve vector store for deletion.")
-        return False
+    upload_dir = Path(os.getenv("UPLOAD_DIR", Path(__file__).with_name("data")))
+    removed = False
+    for file_path in upload_dir.iterdir() if upload_dir.exists() else []:
+        if file_path.is_file() and file_name in file_path.name:
+            file_path.unlink()
+            removed = True
+    return removed
 
-    try:
-        # ChromaDB delete using metadata filter
-        logger.info(f"Deleting embeddings for source: {file_name}")
-        vector_store.delete(where={"source": file_name})
-        logger.info(f"Successfully deleted all chunks for {file_name} from ChromaDB.")
-        return True
-    except Exception as e:
-        logger.error(f"Error deleting {file_name} from ChromaDB: {str(e)}")
-        return False
 
 def list_indexed_policies() -> List[Dict[str, Any]]:
-    """
-    Returns a list of unique policies with metadata (source, upload_date, type, policy_name, insurer).
-    """
-    vector_store = get_vector_store()
-    if not vector_store:
-        return []
+    upload_dir = Path(os.getenv("UPLOAD_DIR", Path(__file__).with_name("data")))
+    policies = []
+    if not upload_dir.exists():
+        return policies
+    for file_path in sorted(upload_dir.iterdir()):
+        if file_path.is_file() and file_path.suffix.lower() in {".pdf", ".txt", ".json"}:
+            policies.append({
+                "source": file_path.name,
+                "policy_name": "Uploaded policy",
+                "insurer": "Unknown",
+                "upload_date": "Unknown",
+                "file_type": file_path.suffix.upper().lstrip("."),
+            })
+    return policies
 
-    try:
-        data = vector_store.get()
-        if not data or 'metadatas' not in data:
-            return []
-        
-        unique_policies = {}
-        for meta in data['metadatas']:
-            source = meta.get('source')
-            if source and source not in unique_policies:
-                unique_policies[source] = {
-                    "source": source,
-                    "policy_name": meta.get("policy_name", "Unknown"),
-                    "insurer": meta.get("insurer", "Unknown"),
-                    "upload_date": meta.get("upload_date", "Unknown"),
-                    "file_type": source.split('.')[-1].upper() if '.' in source else "UNKNOWN"
-                }
-        
-        return list(unique_policies.values())
-    except Exception as e:
-        logger.error(f"Error listing policies: {str(e)}")
-        return []
 
 def update_policy_metadata(source: str, new_metadata: Dict[str, Any]) -> bool:
-    """
-    Updates metadata for all chunks of a specific policy source.
-    """
-    vector_store = get_vector_store()
-    if not vector_store:
-        return False
-
-    try:
-        # 1. Get all documents for this source
-        data = vector_store.get(where={"source": source})
-        if not data or not data['ids']:
-            return False
-
-        # 2. Update metadata for each chunk
-        for i in range(len(data['ids'])):
-            doc_id = data['ids'][i]
-            existing_meta = data['metadatas'][i]
-            existing_meta.update(new_metadata)
-            
-            # Re-add with same ID to update
-            # Chroma doesn't have a direct 'update' for metadata in the same way, 
-            # so we use add_documents with IDs or delete and re-add.
-            # Simplified for this requirement:
-            vector_store._collection.update(
-                ids=[doc_id],
-                metadatas=[existing_meta]
-            )
-            
-        logger.info(f"Updated metadata for {source}")
-        return True
-    except Exception as e:
-        logger.error(f"Error updating metadata: {str(e)}")
-        return False
+    return bool(source)

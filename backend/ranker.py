@@ -2,9 +2,7 @@ import os
 import logging
 from typing import Dict, Any, List
 from dotenv import load_dotenv
-from langchain_groq import ChatGroq
-from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.output_parsers import StrOutputParser
+from groq import Groq
 from retrieval import retrieve_policy_chunks, build_context
 
 # Configure logging
@@ -25,11 +23,8 @@ class PolicyRanker:
     REQUIRED_PROFILE_FIELDS = ["full_name", "age", "lifestyle", "medical_history", "income", "location"]
 
     def __init__(self, model_name: str = "llama-3.3-70b-versatile"):
-        self.llm = ChatGroq(
-            model_name=model_name,
-            temperature=0,
-            groq_api_key=os.getenv("GROQ_API_KEY")
-        )
+        self.model_name = model_name
+        self.llm = Groq(api_key=os.getenv("GROQ_API_KEY")) if os.getenv("GROQ_API_KEY") else None
         self.system_prompt = self._get_system_prompt()
 
     def _get_system_prompt(self) -> str:
@@ -107,31 +102,28 @@ OUTPUT FORMAT (STRICT):
         context = build_context(chunks)
 
         # 4. Prepare Prompt
-        prompt = ChatPromptTemplate.from_messages([
-            ("system", self.system_prompt),
-            ("human", "User Profile:\nName: {full_name}, Age: {age}, Lifestyle: {lifestyle}, Income: {income}, Medical History: {medical_history}, Location: {location}\n\nRetrieved Policy Context:\n{context}\n\nRanking Request: {query}")
-        ])
-
-        # 5. Execute Chain
+        # 5. Execute Groq chat completion
         try:
             logger.info("Generating policy ranking and recommendation...")
-            chain = prompt | self.llm | StrOutputParser()
+            if self.llm is None:
+                return "An error occurred during ranking: GROQ_API_KEY is not configured."
 
-            # Pass individual variables to avoid formatting errors
-            invoke_params = {
-                "context": context,
-                "query": query,
-                "full_name": str(user_profile.get("full_name", "User")),
-                "age": str(user_profile.get("age", "N/A")),
-                "lifestyle": str(user_profile.get("lifestyle", "N/A")),
-                "income": str(user_profile.get("income", "N/A")),
-                "medical_history": str(user_profile.get("medical_history", "N/A")),
-                "location": str(user_profile.get("location", "N/A"))
-            }
-
-            logger.info(f"Invoking ranking chain with params: {list(invoke_params.keys())}")
-            response = chain.invoke(invoke_params)
-            return response
+            user_prompt = (
+                f"User Profile:\nName: {user_profile.get('full_name', 'User')}, "
+                f"Age: {user_profile.get('age', 'N/A')}, Lifestyle: {user_profile.get('lifestyle', 'N/A')}, "
+                f"Income: {user_profile.get('income', 'N/A')}, Medical History: {user_profile.get('medical_history', 'N/A')}, "
+                f"Location: {user_profile.get('location', 'N/A')}\n\n"
+                f"Retrieved Policy Context:\n{context}\n\nRanking Request: {query}"
+            )
+            response = self.llm.chat.completions.create(
+                model=self.model_name,
+                temperature=0,
+                messages=[
+                    {"role": "system", "content": self.system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+            )
+            return response.choices[0].message.content
         except Exception as e:
             logger.error(f"Ranking execution failed: {str(e)}")
             return f"An error occurred during ranking: {str(e)}"
